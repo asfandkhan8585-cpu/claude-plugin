@@ -1,5 +1,6 @@
 """Runs the real SQL; needs Postgres: DOCLITE_TEST_DSN=postgresql://postgres:x@localhost:55432/postgres"""
 import asyncio
+import asyncio
 import os
 
 import pytest
@@ -34,6 +35,33 @@ async def test_store():
         assert await s.sections_by_heading("alice", d, "Results%100") == []
         assert [r["idx"] for r in await s.sections_by_pages("alice", d, 3, 3)] == [1]
         assert await s.sections_by_pages("bob", d, 1, 9) == []
-        assert await s.has_document("alice", d) and not await s.has_document("bob", d)
+        assert await s.doc_status("alice", d) == "ready" and await s.doc_status("bob", d) is None
+    finally:
+        await s.close()
+
+
+async def test_states_and_cleanup():
+    s = Store(os.environ["DOCLITE_TEST_DSN"])
+    await s.open()
+    try:
+        sid = await s.new_state("alice", "convert_document", {"file": {"size": 1, "id": "a"}}, "staging/k", 3600)
+        st = await s.get_state(sid)
+        assert st["args"] == {"file": {"size": 1, "id": "a"}} and st["user_id"] == "alice"
+        r = await asyncio.gather(s.claim_state(sid), s.claim_state(sid), s.claim_state(sid))
+        assert sorted(r) == [False, False, True]  # one atomic winner
+        assert await s.get_state(sid) is None
+        old = await s.new_state("alice", "convert_document", {}, "staging/old", 1)
+        await asyncio.sleep(1.2)
+        assert await s.get_state(old) is None and not await s.claim_state(old)
+        assert "staging/old" in [x["staging_key"] for x in await s.expired_states()]
+        await s.drop_states([old])
+        assert "staging/old" not in [x["staging_key"] for x in await s.expired_states()]
+        d = await s.create_document("alice", "p.pdf", 0, "processing")
+        assert await s.doc_status("alice", d) == "processing" and await s.doc_status("bob", d) is None
+        await s.finish_document(d, 2, [Section("A", 1, 1, 2, "# A\nbody")])
+        assert await s.doc_status("alice", d) == "ready" and len(await s.sections_head(d)) == 1
+        async with s.pool.connection() as c:
+            await c.execute("UPDATE documents SET created_at = now() - interval '31 days' WHERE doc_id = %s", (d,))
+        assert await s.purge_documents(30) >= 1 and await s.doc_status("alice", d) is None
     finally:
         await s.close()

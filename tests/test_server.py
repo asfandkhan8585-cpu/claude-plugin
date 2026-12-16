@@ -27,7 +27,7 @@ class FakeStore:
     async def close(self): ...
     async def list_documents(self, u):
         return [dict(doc_id=DOC, name="a.pdf", pages=5, created_at=datetime.datetime(2026, 12, 1))] if u == "alice" else []
-    async def has_document(self, u, d): return u == "alice" and d == DOC
+    async def doc_status(self, u, d): return "ready" if (u == "alice" and d == DOC) else None
     async def search(self, u, d, q): return [ROW] if self.has_doc(u, d) and "revenue" in q else []
     async def sections_by_heading(self, u, d, h): return [ROW] if self.has_doc(u, d) and h == "Results" else []
     async def sections_by_pages(self, u, d, a, b): return [ROW] if self.has_doc(u, d) and a <= 3 else []

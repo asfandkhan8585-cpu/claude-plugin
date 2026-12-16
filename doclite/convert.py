@@ -7,6 +7,10 @@ from doclite.sections import Section, join_markdown, split_sections
 AUTO, NO_OCR, FAST, BALANCED = "auto", "no_ocr", "fast", "balanced"
 
 
+class PasswordError(Exception):
+    """The PDF needs a password."""
+
+
 @dataclass
 class Converted:
     pages: int
@@ -38,7 +42,9 @@ def pick_mode(path: str) -> str:
 
     try:
         pdf = pypdfium2.PdfDocument(path)
-    except pypdfium2.PdfiumError:
+    except pypdfium2.PdfiumError as e:
+        if getattr(e, "err_code", None) == 4:  # FPDF_ERR_PASSWORD
+            raise PasswordError from e
         return FAST  # not a PDF (DOCX, PPTX, image...): Marker renders it itself
     try:
         # shortcut: a garbled text layer still counts as text; add Marker's bad-OCR check if test files show it.

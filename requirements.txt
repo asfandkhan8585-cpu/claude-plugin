@@ -5,3 +5,4 @@ mcp==2.3.0
 uvicorn
 psycopg[binary,pool]
 pyjwt[crypto]
+boto3

@@ -1,4 +1,4 @@
-# Local dev: Postgres + the MCP server. Set OIDC_ISSUER, OIDC_JWKS_URL and PUBLIC_URL in .env (see README).
+# Local dev: Postgres + the MCP server. Put the variables from the README (PUBLIC_URL, OIDC_*, S3_*, AWS_*) in .env.
 services:
   db:
     image: postgres:16

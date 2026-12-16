@@ -6,7 +6,7 @@ Plan: `Doc to Markdown connector PRD.md`, built in three phases with a review af
 | --- | --- |
 | 1. Conversion core + benchmark | Done (2026-12-16), waiting for the real 30-file test set |
 | 2. MCP server with OAuth + read-only tools | Built (2026-12-16), waiting for review; needs an OIDC provider choice |
-| 3. File-transfer flow for `convert_document` + test suite | Not started |
+| 3. File-transfer flow for `convert_document` + test suite | Built (2026-12-16), waiting for review; real bucket and real Claude untested |
 
 ## Phase 1: what exists
 
@@ -68,3 +68,23 @@ Open before the exit check ("works when added by URL in Claude"):
 2. Done: `tests/test_store.py` runs the SQL on real Postgres 16 (set `DOCLITE_TEST_DSN`, e.g. `docker run -p 55432:5432 -e POSTGRES_PASSWORD=x postgres:16`). It skips without the variable.
 3. Done: `/.well-known/oauth-protected-resource/mcp` returns the provider's issuer, and a 401 carries the matching `resource_metadata` URL.
 4. Search uses the `simple` text config (no stemming), which suits mixed-language files; switch to `english` if recall is poor.
+
+## Phase 3: what exists
+
+- `doclite/convert_tool.py`: `convert_document` two-call flow (result shape `upload_required`, as on claude.com; the GitHub draft calls it `input_required`, so if Claude ignores uploads this is the first thing to switch).
+  - First call: `-32021` (HTTP 400) if the upload capability isn't declared (an unknown `revision` counts as undeclared); type, size and empty-file checks; presigned PUT signing `Content-Length`, `Content-Type` and `If-None-Match: *`; one-time `requestState` in Postgres bound to tool, arguments and user.
+  - Second call: state/arguments/user check (`-32602`), size check, copy out of staging, type from the bytes, SHA-256 check, atomic claim, Marker in a process pool, original deleted right after.
+  - Over 45 s: returns a `doc_id` and finishes in the background (document status `processing`, then `ready`).
+  - Under 40,000 chars: whole Markdown; larger: outline + doc_id + first sections. Each result says roughly how many tokens it saved (chars/4 against pages x 3,000).
+  - Hidden from everyone except `ALLOWED_TEST_USERS` until `LAUNCH=1`; `server/discover` advertises `{"upload": {}}` for everyone.
+- `doclite/blobs.py`: S3/R2 storage. `doclite/store.py`: request states, document status, hourly cleanup (expired staging + documents older than 30 days).
+- `scripts/curl_test.sh`, `README.md` (setup, env vars, the manual steps).
+- Tests: `tests/test_files.py` covers every refusal case in the PRD over HTTP (changed arguments, other user, altered state, no token, missing/wrong-size upload, capability missing, repeated and concurrent second calls, bad bytes, checksum, password PDF, hidden tool). `test_store.py` checks the atomic claim and expiry on real Postgres.
+
+Known gaps:
+
+1. Never run against a real bucket or real Claude. The presigned URL was inspected offline (signed headers `content-length;content-type;host;if-none-match`), but no emulator would start here (MinIO's image wasn't pullable, SeaweedFS crashed). `tests/test_blobs.py` is ready for one.
+2. A conversion over 45 s returns no outline (there are no sections yet); the user gets the `doc_id` and asks again.
+3. No per-user quota: the free-tier size is still undecided.
+4. A timed-out conversion keeps its worker busy until it ends; a scan of 15+ pages will do this (finding 2 above).
+5. The Marker path (`PoolConvert`, `PasswordError` from `pick_mode`) is only tested through fakes; run it in the Docker image on a real PDF.
