@@ -1,0 +1,5 @@
+.venv
+.git
+.idea
+testset
+**/__pycache__

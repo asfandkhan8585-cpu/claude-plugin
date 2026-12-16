@@ -1,0 +1,55 @@
+# DocLite progress
+
+Plan: `Doc to Markdown connector PRD.md`, built in three phases with a review after each.
+
+| Phase | Status |
+| --- | --- |
+| 1. Conversion core + benchmark | Done (2026-12-16), waiting for the real 30-file test set |
+| 2. MCP server with OAuth + read-only tools | Not started, on hold |
+| 3. File-transfer flow for `convert_document` + test suite | Not started |
+
+## Phase 1: what exists
+
+- `doclite/convert.py`: `convert_file(path, mode="auto")` runs Marker 2.2.1 and returns pages + sections.
+  - `auto`: a PDF with a text layer on every page uses `no_ocr`; everything else (scans, mixed PDFs, Office files, images) uses `fast` (OCR).
+  - Models load once per process (`lru_cache`), ready for a worker pool.
+- `doclite/sections.py`: splits Marker's paginated Markdown (`paginate_output`) into heading sections with 1-based page ranges, skipping `#` inside code blocks. Tested in `tests/test_sections.py`.
+- `scripts/benchmark.py`: converts every file in a folder; prints pages/s, Markdown tokens (tiktoken cl100k as a stand-in for Claude's tokenizer) and the raw estimate of pages × 3,000.
+- `Dockerfile`: Python 3.12, CPU-only torch, Pango for DOCX/PPTX/XLSX/HTML. Model files are cached in the volume `doclite-models`.
+
+Run the benchmark on 4 CPUs:
+
+```sh
+docker build -t doclite .
+docker run --rm --cpus=4 --memory=6g -v doclite-models:/models -v "$PWD/testset:/testset:ro" doclite
+```
+
+The first run downloads the models (about 2.5 min), so time the second run.
+
+## Phase 1 results (made-up files, Linux container, 4 CPUs, auto mode)
+
+| File | Mode | Time | Tokens vs raw estimate |
+| --- | --- | --- | --- |
+| 20-page digital PDF | no_ocr | 4.6 s (target under 5 s) | 90% fewer |
+| 10-page scanned PDF | fast | 40.8 s | 89% fewer, OCR correct |
+| PPTX, 5 slides | fast | 16.5 s | 96% fewer |
+| XLSX | fast | 12.5 s | 92% fewer |
+
+For comparison, fast mode on the digital PDF took 39.8 s on 4 CPUs and 11.6 s on 12 CPUs.
+
+## Findings and open issues
+
+1. Datalab's claim of about 23.6 pages/s in fast mode doesn't hold: we got about 0.25 pages/s on 4 CPUs. Fast mode's time goes mostly to Indra's ONNX layout detection, which runs on every page.
+2. Scans take about 4 s/page on 4 CPUs, so a scan of roughly 15 pages or more exceeds Claude's 60 s limit per tool call. Phase 3 must return an outline + `doc_id` first and finish in the background, or the server needs more CPUs or a GPU.
+3. On digital PDFs, Marker drops a title that sits at the same position at the top of every page (it treats it as a running header). The scanned copy of the same file kept those titles. Check on real files.
+4. PPTX reports 1 page for all slides: each slide title becomes a heading, but every page number is 1.
+5. DOCX/PPTX don't convert on native Windows (WeasyPrint needs GTK). They work in Docker.
+6. The auto mode treats a garbled text layer as good text. Add a bad-OCR check if real files show the problem.
+7. Not tested yet: DOCX, balanced mode, real documents, a real 4-vCPU cloud server.
+
+## Next steps
+
+- [ ] Put the real 30-file test set in `testset/` (it's gitignored) and rerun the benchmark.
+- [ ] Decide how to handle long scans (background finish vs a bigger server).
+- [ ] Choose the domain name and cloud storage (Cloudflare R2 or AWS S3) before phase 3.
+- [ ] Start phase 2 after review.
