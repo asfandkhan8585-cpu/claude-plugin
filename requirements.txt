@@ -1,3 +1,7 @@
 marker-pdf[full]==2.2.1
 tiktoken
 pytest
+mcp==2.3.0
+uvicorn
+psycopg[binary,pool]
+pyjwt[crypto]

@@ -5,7 +5,7 @@ Plan: `Doc to Markdown connector PRD.md`, built in three phases with a review af
 | Phase | Status |
 | --- | --- |
 | 1. Conversion core + benchmark | Done (2026-12-16), waiting for the real 30-file test set |
-| 2. MCP server with OAuth + read-only tools | Not started, on hold |
+| 2. MCP server with OAuth + read-only tools | Built (2026-12-16), waiting for review; needs an OIDC provider choice |
 | 3. File-transfer flow for `convert_document` + test suite | Not started |
 
 ## Phase 1: what exists
@@ -53,3 +53,18 @@ For comparison, fast mode on the digital PDF took 39.8 s on 4 CPUs and 11.6 s on
 - [ ] Decide how to handle long scans (background finish vs a bigger server).
 - [ ] Choose the domain name and cloud storage (Cloudflare R2 or AWS S3) before phase 3.
 - [ ] Start phase 2 after review.
+
+## Phase 2: what exists
+
+- `doclite/server.py`: low-level MCP `Server` with `list_documents`, `search_document`, `get_section`, served over Streamable HTTP (`json_response=True`). Each call is scoped to the token's `sub`; another user's `doc_id` returns "Document not found".
+- `doclite/auth.py`: DocLite is only an OAuth *resource server*. It verifies RS256/ES256 JWTs (issuer, audience = `PUBLIC_URL`, expiry) against the provider's JWKS. Sign-in, the free account and client registration live at an external OIDC provider.
+- `doclite/store.py`: Postgres schema, `add_document` (for phase 3) and per-user queries; search is `websearch_to_tsquery` over a generated `tsvector` (heading weighted above body).
+- `tests/test_server.py`: real MCP client over HTTP against a fake store and verifier (401 without a token, three tools, cross-user isolation, bad input).
+- `docker-compose.yml`: Postgres + server. Env: `DATABASE_URL`, `PUBLIC_URL` (the `/mcp` URL), `OIDC_ISSUER`, `OIDC_JWKS_URL`.
+
+Open before the exit check ("works when added by URL in Claude"):
+
+1. Pick the OIDC provider. It must support dynamic client registration (or CIMD) for Claude to sign in; Auth0, Stytch, WorkOS and Keycloak do. Not decided, so nothing is deployed.
+2. Done: `tests/test_store.py` runs the SQL on real Postgres 16 (set `DOCLITE_TEST_DSN`, e.g. `docker run -p 55432:5432 -e POSTGRES_PASSWORD=x postgres:16`). It skips without the variable.
+3. Done: `/.well-known/oauth-protected-resource/mcp` returns the provider's issuer, and a 401 carries the matching `resource_metadata` URL.
+4. Search uses the `simple` text config (no stemming), which suits mixed-language files; switch to `english` if recall is poor.
